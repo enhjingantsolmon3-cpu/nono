@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Class Trip & Shared 17-Color Wheel</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="api.js"></script>
+</head>
+<body>
+<main>
+  <section id="signin">
+    <h1>Class Trip</h1>
+    <p>Will you attend the class trip?</p>
+    <label for="name" style="display:block;text-align:left;font-weight:700;margin:12px 0 6px">Your full name (required)</label>
+    <input id="name" type="text" maxlength="40" autocomplete="name">
+    <div class="row">
+      <button class="btn" id="yes">Yes</button>
+      <button class="btn alt" id="no">No</button>
+    </div>
+    <div class="msg" id="signmsg" role="alert"></div>
+  </section>
+
+  <section id="wheelsec" class="hidden">
+    <div class="bar">
+      <span id="left">17 / 17 colors left</span>
+      <button id="change">Change name</button>
+    </div>
+    <p>Spinning as <b id="who"></b></p>
+    <h2>Spin to choose your one color!</h2>
+    <div class="wheelbox"><div class="pointer"></div><canvas id="wheel" width="680" height="680"></canvas></div>
+    <div class="result" id="result"></div>
+    <div class="row"><button class="btn" id="spin">SPIN 🎡</button></div>
+    <div class="msg" id="spinmsg" role="alert"></div>
+    <div class="row"><a class="btn alt" href="chart.html">See Color Chart 📊</a></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let picks = {}, name = localStorage.getItem("cw_name") || "", rot = 0, spinning = false, drawn = false;
+
+const lightText = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.substr(i, 2), 16));
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? "#23201c" : "#fff";
+};
+const findPick = (n) => Object.entries(picks).find(([, v]) => v.name.toLowerCase() === n.toLowerCase());
+
+async function load() {
+  try {
+    const d = await API.state();
+    picks = d.picks;
+    $("left").textContent = d.left + " / " + COLORS.length + " colors left";
+    if (!drawn) { drawWheel(); drawn = true; }
+  } catch { /* offline or paused: keep last known state */ }
+}
+
+function drawWheel() {
+  const c = $("wheel"), g = c.getContext("2d"), n = COLORS.length, R = c.width / 2, a = (Math.PI * 2) / n;
+  COLORS.forEach((col, i) => {
+    g.beginPath(); g.moveTo(R, R);
+    g.arc(R, R, R, -Math.PI / 2 + i * a, -Math.PI / 2 + (i + 1) * a);
+    g.closePath(); g.fillStyle = col.hex; g.fill();
+    g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke();
+  });
+}
+
+function show(sec) {
+  $("signin").classList.toggle("hidden", sec !== "signin");
+  $("wheelsec").classList.toggle("hidden", sec !== "wheel");
+}
+
+$("name").value = name;
+
+$("yes").onclick = async () => {
+  const n = $("name").value.trim().replace(/\s+/g, " ");
+  if (!n) { $("signmsg").textContent = "Enter your full name to continue."; return; }
+  name = n; localStorage.setItem("cw_name", name);
+  $("signmsg").textContent = "";
+  await load();
+  if (findPick(name)) { location.href = "chart.html"; return; }
+  $("who").textContent = name;
+  show("wheel");
+};
+
+// The No button runs away
+function dodge(e) {
+  e.preventDefault();
+  const b = $("no");
+  b.style.position = "fixed"; b.style.zIndex = 5;
+  b.style.transition = "left .15s, top .15s";
+  b.style.left = 8 + Math.random() * (innerWidth - b.offsetWidth - 16) + "px";
+  b.style.top = 8 + Math.random() * (innerHeight - b.offsetHeight - 16) + "px";
+}
+["pointerenter", "pointerdown", "touchstart", "mousedown", "click", "focus"].forEach((ev) =>
+  $("no").addEventListener(ev, dodge, { passive: false }));
+
+$("change").onclick = () => { show("signin"); $("name").focus(); };
+
+$("spin").onclick = async () => {
+  if (spinning) return;
+  spinning = true; $("spin").disabled = true; $("spinmsg").textContent = "";
+  const fail = (m) => { $("spinmsg").textContent = m; spinning = false; $("spin").disabled = false; };
+
+  let d;
+  try { d = await API.spin(name); } catch { return fail("Could not reach the server. Try again."); }
+  if (d.error === "already_picked") { $("spinmsg").textContent = "You already picked a color."; setTimeout(() => (location.href = "chart.html"), 1500); return; }
+  if (d.error === "all_taken") return fail("All colors are taken.");
+  if (d.error) return fail("Enter your name first.");
+
+  // land the wheel on the color the server chose
+  const i = COLORS.findIndex((c) => c.id === d.colorId), seg = 360 / COLORS.length;
+  const jitter = (Math.random() - 0.5) * seg * 0.6;
+  rot = Math.ceil(rot / 360) * 360 + 360 * 5 - (i + 0.5) * seg + jitter;
+  $("wheel").style.transform = "rotate(" + rot + "deg)";
+
+  setTimeout(() => {
+    const col = COLORS[i], box = $("result");
+    box.textContent = "You got " + col.name + " " + col.emoji + "!";
+    box.style.background = col.hex; box.style.color = lightText(col.hex); box.style.display = "block";
+    setTimeout(() => (location.href = "chart.html"), 2500);
+  }, 4400);
+};
+
+load();
+setInterval(() => { if (!spinning) load(); }, 5000);
+</script>
+</body>
+</html>
